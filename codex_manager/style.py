@@ -437,6 +437,7 @@ def apply_theme(dark: bool):
     QPushButton#metric:hover,QPushButton#metric:focus {{background:rgba(110,104,235,0.085);}}
     QPushButton:disabled,QPushButton#primary:disabled,QPushButton#delete:disabled {{
         background:{c.soft}; color:{c.faint};border-color:{c.line};font-weight:400;}}
+    QPushButton#flat:disabled {{background:transparent;color:{c.faint};border-color:transparent;}}
     QPushButton:focus {{border-color:{c.accent};}}
     QLineEdit,QComboBox,QPlainTextEdit {{border:1px solid {c.line};border-radius:9px;
         background:{c.base};padding:8px 11px;min-height:20px;font-size:13px;

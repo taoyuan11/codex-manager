@@ -5,12 +5,13 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
-from codex_manager import main, tasks
+from codex_manager import main, sms_panel, tasks
 from codex_manager.account_dialog import AccountDialog, WrappedValue
 from codex_manager.account_menu import AccountMenu
 from codex_manager.api import CPAMP, BlockingProblem, Problem, cpamp_address
@@ -19,6 +20,7 @@ from codex_manager.details import Details, local_time, parse_quota
 from codex_manager.dialogs import ImportDialog
 from codex_manager.directory import Credential, Directory
 from codex_manager.oauth import Cancelled
+from codex_manager.sms import MAX_RESPONSE, Channel
 from codex_manager.style import DARK, LIGHT, colors, typeface, wrapped_height
 from codex_manager.updates import Release, Source
 
@@ -747,6 +749,142 @@ def test_compact_layout_and_theme(window, app):
     app.processEvents()
     assert not w.dark and w.sidebar.wordmark.isVisible()
     assert w.db.preferences()["theme"] == "light"
+
+
+class BalanceReply(QObject):
+    readyRead = Signal()
+    finished = Signal()
+    aborted = False
+    body = b""
+
+    def setReadBufferSize(self, size):
+        assert size > MAX_RESPONSE
+
+    def bytesAvailable(self):
+        return len(self.body)
+
+    def readAll(self):
+        return self.body
+
+    def error(self):
+        return QNetworkReply.NetworkError.NoError
+
+    def attribute(self, attr):
+        return 200
+
+    def abort(self):
+        self.aborted = True
+        self.finished.emit()
+
+
+@pytest.fixture
+def channels(window, monkeypatch):
+    vault = {}
+    network = MagicMock()
+    network.get.side_effect = lambda _: BalanceReply()
+    monkeypatch.setattr(sms_panel, "read_key", lambda name, namespace: vault.get((namespace, name), ""))
+    monkeypatch.setattr(
+        sms_panel, "store_key", lambda name, key, namespace: vault.__setitem__((namespace, name), key)
+    )
+    window.navigate(3)
+    sms = window.settings.sms
+    sms.load()
+    for entry in sms.channels.values():
+        entry.network = network
+    return sms.channels[Channel.HERO], sms.channels[Channel.OTPGO], vault
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_channel_keys_are_saved_separately_from_management(window, channels, app, monkeypatch, dark):
+    hero, otp, vault = channels
+    window.resize(910, 610)
+    s = window.settings
+    s.theme.set_mode("dark" if dark else "light")
+    app.processEvents()
+    assert not window.server and not s.key.text()
+    for entry in (hero, otp):
+        assert entry.key.isVisible() and entry.key.echoMode() == QLineEdit.Password
+        assert entry.key.width() > 150 and entry.minimumSizeHint().width() <= entry.width()
+        assert not entry.check.isEnabled() and not entry.clear.isEnabled()
+    hero.key.setText(" hero-draft ")
+    otp.key.setText("test-card")
+    hero.save.click()
+    assert vault == {("SMS", "Hero-SMS"): "hero-draft"}
+    assert not hero.key.text() and hero.state.text() == "已保存"
+    assert not hero.key.isUndoAvailable()
+    otp.save.click()
+    hero.key.setText("new-test")
+    hero.clear.click()
+    assert vault["SMS", "Hero-SMS"] == "hero-draft" and not hero.key.text()
+    hero.key.setText("replacement")
+    hero.save.click()
+    assert vault == {("SMS", "Hero-SMS"): "replacement", ("SMS", "OTPGo"): "test-card"}
+    assert not hero.network.get.called
+    s.server.setText("https://otpgo.top")
+    s.key.setText("management-test")
+    s.save.click()
+    assert window.key == "management-test"
+    assert all(secret not in str(window.db.preferences()) for secret in vault.values())
+    reopened = main.Window(window.db)
+    try:
+        reopened.settings.sms.load()
+        other = reopened.settings.sms.channels[Channel.OTPGO]
+        assert not other.key.text() and other.saved and other.check.isEnabled()
+        monkeypatch.setattr(sms_panel, "confirm", lambda *_: False)
+        other.clear.click()
+        assert vault["SMS", "OTPGo"] == "test-card"
+        monkeypatch.setattr(sms_panel, "confirm", lambda *_: True)
+        other.clear.click()
+        assert not other.saved and not vault["SMS", "OTPGo"]
+        assert vault["SMS", "Hero-SMS"] == "replacement"
+    finally:
+        reopened.close()
+        reopened.deleteLater()
+
+
+def test_two_channel_queries_and_cancellation(window, channels):
+    hero, otp, vault = channels
+    hero.key.setText("test-hero")
+    hero.save.click()
+    hero.check.click()
+    assert "api_key=test-hero" in hero.network.get.call_args.args[0].url().query()
+    otp.key.setText("test-otp")
+    otp.check.click()
+    assert bytes(otp.network.get.call_args.args[0].rawHeader("X-Card-Key")) == b"test-otp"
+    assert hero.network.get.call_count == 2
+    assert not hero.check.isEnabled() and not otp.check.isEnabled()
+    otp.reply.body = b'{"success":true,"data":{"code":"test-otp","availableCount":0.1234}}'
+    otp.reply.finished.emit()
+    assert "$0.1234" in otp.result.text() and "test-otp" not in otp.result.text()
+    assert not otp.saved and len(vault) == 1
+    hero.reply.body = b"ACCESS_BALANCE:1.00"
+    hero.reply.finished.emit()
+    assert "1.00" in hero.result.text() and hero.check.isEnabled()
+    hero.check.click()
+    pending = hero.reply
+    hero.key.setText("replacement")
+    assert pending.aborted and hero.reply is None and hero.result.isHidden()
+    hero.check.click()
+    hero.reply.body = b"?" * (MAX_RESPONSE + 1)
+    hero.reply.readyRead.emit()
+    assert "过大" in hero.result.text() and hero.reply is None
+    otp.check.click()
+    pending = otp.reply
+    window.close()
+    assert pending.aborted and not hero.key.text() and not otp.key.text()
+
+
+def test_channel_storage_failure_does_not_claim_success(channels, monkeypatch):
+    hero, otp, vault = channels
+    failure = MagicMock(side_effect=Problem("凭据管理器不可用"))
+    monkeypatch.setattr(sms_panel, "store_key", failure)
+    hero.key.setText("test-hero")
+    hero.save.click()
+    assert not vault and not hero.saved and "不可用" in hero.result.text()
+    assert hero.key.text() == "test-hero"
+    otp.key.setText("Bearer wrong")
+    otp.check.click()
+    assert not otp.network.get.called and "卡密" in otp.result.text()
 
 
 @pytest.mark.parametrize("dark", [False, True])

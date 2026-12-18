@@ -1,6 +1,6 @@
 [project]
 name = "codex-manager"
-version = "1.1.0"
+version = "1.1.1"
 description = "Windows desktop account directory and interactive Codex OAuth for CPAMP v2 and CLIProxyAPI"
 requires-python = ">=3.12,<3.13"
 dependencies = [

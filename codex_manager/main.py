@@ -319,7 +319,7 @@ class Window(QMainWindow):
         s.server.setText(server.removesuffix(CPAMP_BRIDGE))
         self.refresh()
         self.notice(
-            "已保存设置。"
+            "已保存连接与偏好。"
             + (
                 "密钥已存入 Windows 凭据管理器。"
                 if s.remember.isChecked()
@@ -564,6 +564,7 @@ class Window(QMainWindow):
             self.close()
 
     def closeEvent(self, event):
+        self.settings.sms.shutdown()
         ready = self.settings.updates.shutdown()
         if self.job:
             self.closing = True
@@ -634,6 +635,7 @@ def run_window(app, root, token=None):
         return 1
     try:
         window = Window(db)
+        window.settings.sms.load()
         window.show()
         window.settings.updates.timer.start(1800)
         if token:

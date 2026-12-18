@@ -22,32 +22,32 @@ from .api import BlockingProblem, Problem
 from .browser_pipe import BrowserPipe
 
 
-def _target(server: str) -> str:
-    return "CodexManager/CPA/" + sha256(server.encode("utf-8")).hexdigest()
+def _target(server: str, namespace: str) -> str:
+    return f"CodexManager/{namespace}/" + sha256(server.encode("utf-8")).hexdigest()
 
 
-def read_key(server: str) -> str:
+def read_key(server: str, *, namespace: str = "CPA") -> str:
     if not server:
         return ""
     try:
-        credential = win32cred.CredRead(_target(server), win32cred.CRED_TYPE_GENERIC)
+        credential = win32cred.CredRead(_target(server, namespace), win32cred.CRED_TYPE_GENERIC)
         blob = credential["CredentialBlob"]
         return blob if isinstance(blob, str) else blob.decode("utf-16-le")
     except pywintypes.error as exc:
         if exc.winerror == 1168:
             return ""
-        raise Problem("无法读取 Windows 凭据，请手动输入管理密钥。") from None
+        raise Problem("无法读取 Windows 凭据，请手动输入密钥。") from None
     except UnicodeError:
         raise Problem("已保存的凭据无效，请重新输入。") from None
 
 
-def store_key(server: str, key: str):
+def store_key(server: str, key: str, *, namespace: str = "CPA"):
     try:
         if key:
             win32cred.CredWrite(
                 {
                     "Type": win32cred.CRED_TYPE_GENERIC,
-                    "TargetName": _target(server),
+                    "TargetName": _target(server, namespace),
                     "UserName": "CodexManager",
                     "Comment": server,
                     "CredentialBlob": key,
@@ -56,7 +56,7 @@ def store_key(server: str, key: str):
                 0,
             )
         else:
-            win32cred.CredDelete(_target(server), win32cred.CRED_TYPE_GENERIC)
+            win32cred.CredDelete(_target(server, namespace), win32cred.CRED_TYPE_GENERIC)
     except pywintypes.error as exc:
         if not key and exc.winerror == 1168:
             return

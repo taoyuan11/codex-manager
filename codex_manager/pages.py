@@ -14,6 +14,7 @@ from .account_menu import AccountMenu, authorization_label
 from .api import CPAMP
 from .directory import STATUS, WARNING, Account
 from .overview import empty_box
+from .sms_panel import SmsPanel
 from .style import (
     CheckBox,
     Combo,
@@ -449,6 +450,8 @@ class Settings(QWidget):
         )
         self.warning.hide()
         sections.addWidget(panel)
+        self.sms = SmsPanel()
+        sections.addWidget(self.sms)
         prefs, fields = card(23, 16)
         fields.addWidget(label("偏好设置", "section"))
         self.browser = Combo(["Edge", "Chrome"])
@@ -469,7 +472,7 @@ class Settings(QWidget):
         self.updates = UpdatePanel()
         sections.addWidget(self.updates)
         sections.addStretch()
-        self.save = button("保存设置", glyph="tick", kind="primary")
+        self.save = button("保存连接与偏好", glyph="tick", kind="primary")
         body.addLayout(row(None, self.save))
 
     def update_mode(self):

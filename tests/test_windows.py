@@ -32,9 +32,15 @@ def test_windows_key_roundtrip():
         store_key(endpoint, "local-test-only")
         assert read_key(endpoint) == "local-test-only"
         assert not read_key(endpoint + "/other")
+        assert not read_key(endpoint, namespace="SMS")
+        store_key(endpoint, "local-test-channel", namespace="SMS")
+        assert read_key(endpoint, namespace="SMS") == "local-test-channel"
+        assert read_key(endpoint) == "local-test-only"
     finally:
         store_key(endpoint, "")
+        store_key(endpoint, "", namespace="SMS")
     assert not read_key(endpoint)
+    assert not read_key(endpoint, namespace="SMS")
 
 
 @contextmanager
